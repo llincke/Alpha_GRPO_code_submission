@@ -8,7 +8,7 @@ attn_implementation: sdpa  # flash_attn deinstalliert
 dataset_name: hiyouga/math12k #open-r1/DAPO-Math-17k-Processed #hiyouga/math12k #open-r1/OpenR1-Math-220k
 dataset_test_split: test
 dataset_prompt_column: problem
-system_prompt: "You are a helpful AI Assistant that provides well-reasoned and detailed responses."
+system_prompt: "You are a helpful AI Assistant that provides well-reasoned and detailed responses.You are a helpful AI Assistant that provides well-reasoned and detailed responses. You first think about the reasoning process as an internal monologue and then provide the user with the answer."
 
 # GRPO trainer config
 beta: 0.0
@@ -16,7 +16,7 @@ epsilon: 0.2
 bf16: true
 use_vllm: true
 vllm_mode: colocate
-vllm_gpu_memory_utilization: 0.7
+vllm_gpu_memory_utilization: 0.5
 vllm_tensor_parallel_size: 1
 do_eval: true #false
 eval_strategy: steps
@@ -36,11 +36,11 @@ loss_type: grpo
 #scale_rewards: true
 max_prompt_length: 512
 max_completion_length: 3072
-max_steps: 1500 #-1
+max_steps: 1300 #-1
 num_generations: 16
 num_generations_eval: 4
 num_train_epochs: 1
-output_dir: /pfs/work9/workspace/scratch/ma_llincke-Results_Qwen2.5-1.5B-Instruct/GRPO-MATH12k-0320-constlr
+output_dir: /pfs/work9/workspace/scratch/ma_llincke-Results_Qwen2.5-1.5B-Instruct/Qwen2.5-1.5B-Instruct-GRPO-MATH12k-0401-constlr
 overwrite_output_dir: true
 per_device_train_batch_size: 4
 steps_per_generation: 16
@@ -48,7 +48,7 @@ push_to_hub: false
 report_to:
 - wandb
 wandb_project: open-r1-LLM_finetuning        # <-- Projektname in wandb
-run_name: Qwen2.5-1.5B-Instruct-GRPO-MATH12k-offpolicy4_shortersp # <-- Name des Runs
+run_name: Qwen2.5-1.5B-Instruct-GRPO-MATH12k-0401-constlr # <-- Name des Runs
 reward_funcs:
 - accuracy
 reward_weights:
