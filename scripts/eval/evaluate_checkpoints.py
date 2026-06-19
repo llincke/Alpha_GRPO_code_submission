@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Select the best checkpoint on MATH500 and evaluate it on math benchmarks.
+"""Evaluate math benchmarks, optionally selecting the best checkpoint first.
 
 This script is intentionally self-contained: it loads HF datasets, generates
 multiple samples with vLLM, scores them with ``open_r1.rewards.accuracy_reward``,
-computes mean@n and pass@k, and optionally logs all metrics to W&B.
+computes requested mean@n objectives and optional pass@k, and optionally logs all
+metrics to W&B.
 """
 
 import argparse
 import gc
 import json
 import math
-import os
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -48,9 +48,18 @@ DEFAULT_DATASETS = {
     "olympiad": "knoveleng/OlympiadBench:train",
 }
 
+DEFAULT_FINAL_PLAN = {
+    "aime24": (32, [1, 2, 4, 8, 16]),
+    "aime25": (32, [1, 2, 4, 8, 16]),
+    "amc23": (32, [1, 2, 4, 8, 16]),
+    "math500": (16, [1, 2, 4, 8]),
+    "minerva": (16, [1, 2, 4, 8]),
+    "olympiad": (16, [1, 2, 4, 8]),
+}
 
 PROMPT_COLUMNS = ("prompt", "question", "problem", "input", "text")
 SOLUTION_COLUMNS = ("solution", "answer", "final_answer", "target", "label", "output")
+MEAN_METRICS = ("raw", "grpo", "grpo_G", "alpha0", "alpha0_G")
 
 
 @dataclass
@@ -224,20 +233,97 @@ def rewards_to_bool_matrix(rewards: list[list[Optional[float]]], threshold: floa
     return np.asarray(matrix, dtype=bool)
 
 
+def rewards_to_matrix(rewards: list[list[Optional[float]]], missing_reward: float) -> np.ndarray:
+    return np.asarray(
+        [[missing_reward if reward is None else float(reward) for reward in row] for row in rewards],
+        dtype=float,
+    )
+
+
 def pass_at_k(num_samples: int, num_correct: int, k: int) -> float:
     if num_samples - num_correct < k:
         return 1.0
     return float(1.0 - np.prod(1.0 - k / np.arange(num_samples - num_correct + 1, num_samples + 1)))
 
 
+def bernstein_smoothed_surrogate(values: np.ndarray, group_size: int, metric: str) -> np.ndarray:
+    if group_size < 2:
+        raise ValueError("Bernstein-smoothed transform requires group_size >= 2")
+    from scipy.special import betainc
+
+    clipped = np.clip(values, 0.0, 1.0)
+    transformed = np.zeros_like(clipped, dtype=float)
+    normalizer = 0.0
+    for s in range(group_size - 1):
+        a = s + 1
+        b = group_size - 1 - s
+        grid_rho = a / group_size
+        if metric == "grpo_G":
+            weight = 1.0 / np.sqrt(grid_rho * (1.0 - grid_rho))
+        elif metric == "alpha0_G":
+            weight = 1.0 / (grid_rho * (1.0 - grid_rho))
+        else:
+            raise ValueError(f"Unknown Bernstein-smoothed metric: {metric}")
+        transformed += weight * betainc(a, b, clipped)
+        normalizer += weight
+    return (transformed / group_size) / (normalizer / group_size)
+
+
+def transform_mean_objective(values: np.ndarray, metric: str, group_size: int) -> np.ndarray:
+    clipped = np.clip(values, 0.0, 1.0)
+    finite_clipped = np.clip(values, 1e-12, 1.0 - 1e-12)
+    if metric == "raw":
+        return values
+    if metric == "grpo":
+        return (2.0 / math.pi) * np.arcsin(np.sqrt(clipped))
+    if metric == "grpo_G":
+        return bernstein_smoothed_surrogate(clipped, group_size=group_size, metric=metric)
+    if metric == "alpha0":
+        return np.log(finite_clipped / (1.0 - finite_clipped))
+    if metric == "alpha0_G":
+        return bernstein_smoothed_surrogate(clipped, group_size=group_size, metric=metric)
+    raise ValueError(f"Unknown mean metric: {metric}")
+
+
+def mean_metric_key(metric: str, num_generations: int) -> str:
+    if metric == "raw":
+        return f"mean@{num_generations}"
+    return f"mean_{metric}@{num_generations}"
+
+
+def compute_mean_metrics(
+    rewards: list[list[Optional[float]]],
+    mean_metrics: list[str],
+    missing_reward: float,
+) -> tuple[dict[str, float], list[float], dict[str, list[float]]]:
+    reward_matrix = rewards_to_matrix(rewards, missing_reward=missing_reward)
+    _, num_generations = reward_matrix.shape
+    sample_means = reward_matrix.mean(axis=1)
+
+    metrics = {}
+    objective_values_by_metric = {}
+    for metric in mean_metrics:
+        objective_values = transform_mean_objective(sample_means, metric, group_size=num_generations)
+        objective_values_by_metric[metric] = objective_values.tolist()
+        metrics[mean_metric_key(metric, num_generations)] = float(np.mean(objective_values))
+    return metrics, sample_means.tolist(), objective_values_by_metric
+
+
 def compute_metrics(
+    rewards: list[list[Optional[float]]],
+    mean_metrics: list[str],
+    missing_reward: float,
     bool_matrix: np.ndarray,
     ks: list[int],
     token_lengths: Optional[list[list[int]]] = None,
     char_lengths: Optional[list[list[int]]] = None,
-) -> dict[str, float]:
+) -> tuple[dict[str, float], list[float], dict[str, list[float]]]:
     num_examples, num_generations = bool_matrix.shape
-    metrics = {f"mean@{num_generations}": float(bool_matrix.mean())}
+    metrics, reward_sample_means, objective_values_by_metric = compute_mean_metrics(
+        rewards=rewards,
+        mean_metrics=mean_metrics,
+        missing_reward=missing_reward,
+    )
     if token_lengths is not None:
         metrics["mean_completion_tokens"] = float(np.mean(token_lengths))
     if char_lengths is not None:
@@ -251,7 +337,7 @@ def compute_metrics(
         )
     metrics["num_examples"] = float(num_examples)
     metrics["num_generations"] = float(num_generations)
-    return metrics
+    return metrics, reward_sample_means, objective_values_by_metric
 
 
 def save_eval_artifacts(
@@ -262,6 +348,8 @@ def save_eval_artifacts(
     solutions: list[str],
     generations: list[list[str]],
     rewards: list[list[Optional[float]]],
+    reward_sample_means: list[float],
+    objective_values_by_metric: dict[str, list[float]],
     token_lengths: list[list[int]],
     char_lengths: list[list[int]],
     metrics: dict[str, float],
@@ -274,15 +362,19 @@ def save_eval_artifacts(
     json_path = dataset_dir / f"{safe_model_name}.json"
 
     rows = []
-    for prompt, solution, generation_row, reward_row, token_length_row, char_length_row in zip(
+    for row_idx, (prompt, solution, generation_row, reward_row, token_length_row, char_length_row) in enumerate(zip(
         prompts, solutions, generations, rewards, token_lengths, char_lengths
-    ):
+    )):
         rows.append(
             {
                 "prompt": prompt,
                 "solution": solution,
                 "pass_rate_generations": generation_row,
                 "pass_rate_rewards": reward_row,
+                "reward_sample_mean": reward_sample_means[row_idx],
+                "surrogate_rewards": {
+                    metric: values[row_idx] for metric, values in objective_values_by_metric.items() if metric != "raw"
+                },
                 "completion_token_lengths": token_length_row,
                 "completion_char_lengths": char_length_row,
             }
@@ -321,7 +413,15 @@ def evaluate_dataset(
         system_prompt=args.system_prompt,
     )
     bool_matrix = rewards_to_bool_matrix(rewards, threshold=args.reward_threshold)
-    metrics = compute_metrics(bool_matrix, pass_ks, token_lengths=token_lengths, char_lengths=char_lengths)
+    metrics, reward_sample_means, objective_values_by_metric = compute_metrics(
+        rewards=rewards,
+        mean_metrics=args.mean_metrics,
+        missing_reward=args.missing_reward,
+        bool_matrix=bool_matrix,
+        ks=pass_ks if args.pass_at_k else [],
+        token_lengths=token_lengths,
+        char_lengths=char_lengths,
+    )
     metadata = {
         **dataset_info,
         "model_path": str(model_path),
@@ -331,7 +431,12 @@ def evaluate_dataset(
         "max_new_tokens": max_new_tokens,
         "num_generations": num_generations,
         "reward_threshold": args.reward_threshold,
+        "missing_reward": args.missing_reward,
+        "mean_metrics": args.mean_metrics,
+        "pass_at_k_enabled": args.pass_at_k,
+        "pass_ks": pass_ks if args.pass_at_k else [],
         "length_metrics": ["mean_completion_tokens", "mean_completion_chars"],
+        "headline_metrics": [mean_metric_key(metric, num_generations) for metric in args.mean_metrics],
     }
     parquet_path = save_eval_artifacts(
         output_dir=output_dir,
@@ -341,6 +446,8 @@ def evaluate_dataset(
         solutions=solutions,
         generations=generations,
         rewards=rewards,
+        reward_sample_means=reward_sample_means,
+        objective_values_by_metric=objective_values_by_metric,
         token_lengths=token_lengths,
         char_lengths=char_lengths,
         metrics=metrics,
@@ -366,16 +473,22 @@ def parse_dataset_overrides(values: list[str]) -> dict[str, str]:
     return overrides
 
 
+def parse_dataset_sample_overrides(values: list[str]) -> dict[str, int]:
+    overrides = {}
+    for value in values:
+        if "=" not in value:
+            raise ValueError(f"Dataset sample override must be NAME=K, got {value!r}")
+        name, raw_samples = value.split("=", 1)
+        overrides[name.strip().lower()] = int(raw_samples)
+    return overrides
+
+
 def log_wandb(prefix: str, result: EvalResult) -> None:
     wandb.log({f"{prefix}/{result.dataset}/{key}": value for key, value in result.metrics.items()})
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--model-dir", required=True, help="Directory containing checkpoint-* folders, or one model path.")
+def add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--output-dir", required=True)
-    parser.add_argument("--selection-samples", type=int, default=2, choices=[1, 2])
-    parser.add_argument("--selection-limit", type=int, default=None, help="Optional cap for checkpoint selection debugging.")
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--max-new-tokens", type=int, default=None, help="Legacy option: set both selection and final max tokens.")
     parser.add_argument("--selection-max-new-tokens", type=int, default=2048)
@@ -387,6 +500,20 @@ def main() -> None:
     parser.add_argument("--tensor-parallel-size", type=int, default=1)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.8)
     parser.add_argument("--reward-threshold", type=float, default=1.0)
+    parser.add_argument("--missing-reward", type=float, default=0.0, help="Value used when scoring a generation fails.")
+    parser.add_argument(
+        "--mean-metrics",
+        nargs="+",
+        default=["raw"],
+        choices=MEAN_METRICS,
+        help="Mean metrics to log. grpo/grpo_G are normalized arcsin surrogates; alpha0/alpha0_G are logit surrogates.",
+    )
+    parser.add_argument(
+        "--pass-at-k",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Enable or disable all pass@k metrics for the selected evaluation plan.",
+    )
     parser.add_argument("--trust-remote-code", action="store_true", default=True)
     parser.add_argument("--no-system-prompt", action="store_true")
     parser.add_argument("--system-prompt", default=DEFAULT_SYSTEM_PROMPT)
@@ -396,6 +523,20 @@ def main() -> None:
     parser.add_argument("--wandb-group", default=None)
     parser.add_argument("--wandb-id", default=None, help="W&B run id to resume, e.g. the id from /runs/<id>.")
     parser.add_argument("--wandb-resume", default="allow", choices=["allow", "must", "never", "auto"], help="W&B resume mode used with --wandb-id.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--model-dir", help="Directory containing checkpoint-* folders. The best checkpoint is selected on MATH500.")
+    source.add_argument("--checkpoint", help="Specific checkpoint/model path to evaluate directly, skipping checkpoint selection.")
+    add_common_args(parser)
+    parser.add_argument("--selection-samples", type=int, default=2, choices=[1, 2])
+    parser.add_argument("--selection-limit", type=int, default=None, help="Optional cap for checkpoint selection debugging.")
+    parser.add_argument("--limit", type=int, default=None, help="Optional per-dataset cap for final/direct evaluation debugging.")
+    parser.add_argument("--eval-datasets", nargs="+", default=list(DEFAULT_DATASETS), help="Dataset keys to evaluate in the final/direct pass.")
+    parser.add_argument("--num-samples", type=int, default=None, help="Optional global override for final/direct generations.")
+    parser.add_argument("--dataset-samples", action="append", default=[], help="Override per-dataset final/direct samples, e.g. aime24=32")
     args = parser.parse_args()
 
     if args.no_system_prompt:
@@ -407,9 +548,23 @@ def main() -> None:
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     dataset_map = {**DEFAULT_DATASETS, **parse_dataset_overrides(args.dataset)}
-    specs = {name: parse_dataset_spec(name, raw) for name, raw in dataset_map.items()}
-    checkpoints = discover_checkpoints(Path(args.model_dir))
-    print(f"Found {len(checkpoints)} checkpoint(s): {[path.name for path in checkpoints]}")
+    unknown_datasets = sorted(set(args.eval_datasets) - set(dataset_map))
+    if unknown_datasets:
+        raise ValueError(f"Unknown dataset key(s): {unknown_datasets}. Known keys: {sorted(dataset_map)}")
+    specs = {name: parse_dataset_spec(name, dataset_map[name]) for name in set(args.eval_datasets) | {"math500"}}
+    sample_plan = {
+        name: (args.num_samples if args.num_samples is not None else DEFAULT_FINAL_PLAN.get(name, (16, []))[0])
+        for name in args.eval_datasets
+    }
+    sample_plan.update(parse_dataset_sample_overrides(args.dataset_samples))
+    pass_plan = {name: DEFAULT_FINAL_PLAN.get(name, (sample_plan[name], []))[1] for name in args.eval_datasets}
+
+    direct_checkpoint = Path(args.checkpoint) if args.checkpoint else None
+    checkpoints = [direct_checkpoint] if direct_checkpoint else discover_checkpoints(Path(args.model_dir))
+    missing_paths = [path for path in checkpoints if path is not None and not path.exists()]
+    if missing_paths:
+        raise FileNotFoundError(f"Checkpoint/model path does not exist: {missing_paths[0]}")
+    print(f"Found {len(checkpoints)} checkpoint(s): {[path.name for path in checkpoints if path is not None]}")
 
     run = None
     if args.wandb_project:
@@ -417,7 +572,13 @@ def main() -> None:
             "project": args.wandb_project,
             "name": args.wandb_run,
             "group": args.wandb_group,
-            "config": {**vars(args), "datasets": dataset_map, "checkpoints": [str(path) for path in checkpoints]},
+            "config": {
+                **vars(args),
+                "datasets": {name: dataset_map[name] for name in args.eval_datasets},
+                "checkpoints": [str(path) for path in checkpoints if path is not None],
+                "sample_plan": sample_plan,
+                "pass_plan": pass_plan if args.pass_at_k else {},
+            },
         }
         if args.wandb_id:
             init_kwargs["id"] = args.wandb_id
@@ -425,63 +586,71 @@ def main() -> None:
         run = wandb.init(**init_kwargs)
 
     all_results: list[EvalResult] = []
+    best: Optional[EvalResult] = None
+    best_checkpoint = direct_checkpoint
+    selection_metric = mean_metric_key("raw", args.selection_samples)
+    original_mean_metrics = list(args.mean_metrics)
     try:
-        selection_results = []
-        for checkpoint in checkpoints:
-            result = evaluate_dataset(
-                model_path=checkpoint,
-                spec=specs["math500"],
-                output_dir=output_dir / "selection",
-                num_generations=args.selection_samples,
-                pass_ks=[1, 2],
-                args=args,
-                max_new_tokens=args.selection_max_new_tokens,
-                limit=args.selection_limit,
-            )
-            selection_results.append(result)
-            all_results.append(result)
+        if direct_checkpoint is None:
+            selection_results = []
+            args.mean_metrics = ["raw"]
+            for checkpoint in checkpoints:
+                result = evaluate_dataset(
+                    model_path=checkpoint,
+                    spec=specs["math500"],
+                    output_dir=output_dir / "selection",
+                    num_generations=args.selection_samples,
+                    pass_ks=[1, 2],
+                    args=args,
+                    max_new_tokens=args.selection_max_new_tokens,
+                    limit=args.selection_limit,
+                )
+                selection_results.append(result)
+                all_results.append(result)
+                if run:
+                    log_wandb("selection", result)
+                    wandb.log({"selection/checkpoint_mean_accuracy": result.metrics[selection_metric]})
+
+            best = max(selection_results, key=lambda result: result.metrics[selection_metric])
+            best_checkpoint = Path(best.model_path)
+            print(f"Selected {best_checkpoint} with MATH500 {selection_metric}={best.metrics[selection_metric]:.4f}")
             if run:
-                log_wandb("selection", result)
-                wandb.log({"selection/checkpoint_mean_accuracy": result.metrics[f"mean@{args.selection_samples}"]})
+                wandb.summary["best_checkpoint"] = str(best_checkpoint)
+                wandb.summary[f"best_selection_{selection_metric}"] = best.metrics[selection_metric]
+            args.mean_metrics = original_mean_metrics
 
-        best = max(selection_results, key=lambda result: result.metrics[f"mean@{args.selection_samples}"])
-        best_checkpoint = Path(best.model_path)
-        print(f"Selected {best_checkpoint} with MATH500 mean@{args.selection_samples}={best.metrics[f'mean@{args.selection_samples}']:.4f}")
-        if run:
-            wandb.summary["best_checkpoint"] = str(best_checkpoint)
-            wandb.summary[f"best_selection_mean@{args.selection_samples}"] = best.metrics[f"mean@{args.selection_samples}"]
-
-        final_plan = {
-            "aime24": (32, [1, 2, 4, 8, 16]),
-            "aime25": (32, [1, 2, 4, 8, 16]),
-            "amc23": (32, [1, 2, 4, 8, 16]),
-            "math500": (4, [1, 2, 4]),
-            "minerva": (4, [1, 2, 4]),
-            "olympiad": (4, [1, 2, 4]),
-        }
-        for dataset_name, (num_generations, pass_ks) in final_plan.items():
+        assert best_checkpoint is not None
+        final_output_dir = output_dir if direct_checkpoint else output_dir / "final"
+        for dataset_name in args.eval_datasets:
             result = evaluate_dataset(
                 model_path=best_checkpoint,
                 spec=specs[dataset_name],
-                output_dir=output_dir / "final",
-                num_generations=num_generations,
-                pass_ks=pass_ks,
+                output_dir=final_output_dir,
+                num_generations=sample_plan[dataset_name],
+                pass_ks=pass_plan[dataset_name],
                 args=args,
                 max_new_tokens=args.final_max_new_tokens,
+                limit=args.limit,
             )
             all_results.append(result)
             if run:
-                log_wandb("final", result)
+                prefix = "eval" if direct_checkpoint else "final"
+                log_wandb(prefix, result)
                 for key, value in result.metrics.items():
-                    wandb.summary[f"final/{dataset_name}/{key}"] = value
+                    wandb.summary[f"{prefix}/{dataset_name}/{key}"] = value
     finally:
+        args.mean_metrics = original_mean_metrics
         if run:
             wandb.finish()
 
     summary = {
-        "best_checkpoint": best.model_path,
-        "selection_metric": f"mean@{args.selection_samples}",
-        "selection_score": best.metrics[f"mean@{args.selection_samples}"],
+        "checkpoint": str(best_checkpoint),
+        "best_checkpoint": str(best_checkpoint),
+        "selection_metric": None if direct_checkpoint else selection_metric,
+        "selection_score": None if best is None else best.metrics[selection_metric],
+        "mean_metrics": original_mean_metrics,
+        "pass_at_k_enabled": args.pass_at_k,
+        "sample_plan": sample_plan,
         "results": [asdict(result) for result in all_results],
     }
     summary_path = output_dir / "summary.json"

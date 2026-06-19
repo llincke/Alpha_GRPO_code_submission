@@ -1,10 +1,10 @@
 #!/bin/bash
-#SBATCH --job-name=0615-Qwen3B-GRPO-onpolicy2-G8
+#SBATCH --job-name=0616-3B-11
 #SBATCH --partition=gpu-single
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
-#SBATCH --gres=gpu:4,gpumem_per_gpu:80GB
+#SBATCH --gres=gpu:4,gpumem_per_gpu:100GB
 #SBATCH --mem=200gb
 #SBATCH --time=12:00:00
 #SBATCH --output=./logs/%x-%j.out

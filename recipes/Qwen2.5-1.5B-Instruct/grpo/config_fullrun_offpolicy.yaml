@@ -34,27 +34,27 @@ logging_steps: 25
 logging_strategy: steps
 loss_type: grpo
 #scale_rewards: true
-max_prompt_length: 512
+max_prompt_length: 1024
 max_completion_length: 3072
 max_steps: 1300 #-1
 num_generations: 16
 num_generations_eval: 4
 num_train_epochs: 1
-output_dir: /pfs/work9/workspace/scratch/ma_llincke-Results_Qwen2.5-1.5B-Instruct/Qwen2.5-1.5B-Instruct-GRPO-MATH12k-0401-constlr
+output_dir: /gpfs/bwfor/work/ws/ma_llincke-Results_MATH_Qwen1.5B/Qwen2.5-1.5B-Instruct-GRPO-0608
 overwrite_output_dir: true
 per_device_train_batch_size: 4
 steps_per_generation: 16
 push_to_hub: false
 report_to:
 - wandb
-wandb_project: open-r1-LLM_finetuning        # <-- Projektname in wandb
-run_name: Qwen2.5-1.5B-Instruct-GRPO-MATH12k-0401-constlr # <-- Name des Runs
+wandb_project: Experiments-MATH-Qwen        # <-- Projektname in wandb
+run_name: Qwen2.5-1.5B-Instruct-GRPO-0608 # <-- Name des Runs
 reward_funcs:
 - accuracy
 reward_weights:
 - 1.0
 save_strategy: "steps"
 save_steps: 50  # Same as eval_steps to save at every evaluation
-save_total_limit: 5  # Keep more checkpoints for model selection
+save_total_limit: 10  # Keep more checkpoints for model selection
 seed: 42
 warmup_ratio: 0.1

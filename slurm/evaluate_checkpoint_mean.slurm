@@ -21,11 +21,11 @@ source openr1/bin/activate
 START_TIME=$(date +%s)
 echo "START TIME: $(date)"
 
-CHECKPOINT="${1:?Usage: sbatch slurm/evaluate_checkpoint_mean.slurm CHECKPOINT [WANDB_RUN] [WANDB_PROJECT] [OUTPUT_DIR] [REWARD_TRANSFORMS] [WANDB_ID] [WANDB_RESUME]}"
+CHECKPOINT="${1:?Usage: sbatch slurm/evaluate_checkpoint_mean.slurm CHECKPOINT [WANDB_RUN] [WANDB_PROJECT] [OUTPUT_DIR] [MEAN_METRICS] [WANDB_ID] [WANDB_RESUME]}"
 WANDB_RUN="${2:-$(basename "$CHECKPOINT")-mean-eval}"
 WANDB_PROJECT="${3:-LLM-Finetuning_MATH_Qwen3B}"
 OUTPUT_DIR="${4:-$CHECKPOINT/evaluation_mean_results}"
-REWARD_TRANSFORMS="${5:-identity}"
+MEAN_METRICS="${5:-raw}"
 WANDB_ID="${6:-}"
 WANDB_RESUME="${7:-allow}"
 
@@ -42,19 +42,13 @@ if [ -n "$WANDB_ID" ]; then
     WANDB_RESUME_ARGS=(--wandb-id "$WANDB_ID" --wandb-resume "$WANDB_RESUME")
 fi
 
-RAW_MEAN_ARGS=()
-if [ "${LOG_RAW_MEAN:-0}" = "1" ]; then
-    RAW_MEAN_ARGS=(--log-raw-mean)
-fi
-
-openr1/bin/python scripts/eval/evaluate_checkpoint_mean.py \
+openr1/bin/python scripts/eval/evaluate_checkpoints.py \
     --checkpoint "$CHECKPOINT" \
     --output-dir "$OUTPUT_DIR" \
     --wandb-project "$WANDB_PROJECT" \
     --wandb-run "$WANDB_RUN" \
     "${WANDB_RESUME_ARGS[@]}" \
-    --reward-transforms $REWARD_TRANSFORMS \
-    "${RAW_MEAN_ARGS[@]}" \
+    --mean-metrics $MEAN_METRICS \
     --temperature 0.6 \
     --top-p 0.95 \
     --max-new-tokens 4096 \
@@ -62,9 +56,9 @@ openr1/bin/python scripts/eval/evaluate_checkpoint_mean.py \
 
 # Examples:
 #   sbatch slurm/evaluate_checkpoint_mean.slurm /path/to/checkpoint-1000
-#   sbatch slurm/evaluate_checkpoint_mean.slurm /path/to/checkpoint-1000 run-name project out arcsin
-#   sbatch slurm/evaluate_checkpoint_mean.slurm /path/to/checkpoint-1000 run-name project out "arcsin-normalized bernstein-normalized"
-#   LOG_RAW_MEAN=1 sbatch slurm/evaluate_checkpoint_mean.slurm /path/to/checkpoint-1000 run-name project out bernstein-normalized
+#   sbatch slurm/evaluate_checkpoint_mean.slurm /path/to/checkpoint-1000 run-name project out grpo
+#   sbatch slurm/evaluate_checkpoint_mean.slurm /path/to/checkpoint-1000 run-name project out "grpo grpo_G"
+#   sbatch slurm/evaluate_checkpoint_mean.slurm /path/to/checkpoint-1000 run-name project out "raw alpha0 alpha0_G"
 #
 # If one of the default Hugging Face dataset IDs differs from the dataset you want,
 # append overrides in the Python command like:

@@ -25,7 +25,7 @@ gradient_accumulation_steps: 4
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
-learning_rate: 5e-07  
+learning_rate: 2.5e-07  
 max_grad_norm: 1.0
 lr_scheduler_type: constant #cosine
 log_completions: true

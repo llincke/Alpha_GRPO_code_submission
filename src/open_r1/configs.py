@@ -151,6 +151,22 @@ class GRPOConfig(trl.GRPOConfig):
         default_factory=lambda: [],
         metadata={"help": "The callbacks to run during training."},
     )
+    param_delta_include_patterns: list[str] = field(
+        default_factory=lambda: [],
+        metadata={"help": "Parameter name patterns to snapshot for parameter delta logging. Empty means all."},
+    )
+    param_delta_exclude_patterns: list[str] = field(
+        default_factory=lambda: [],
+        metadata={"help": "Parameter name patterns to exclude from parameter delta logging."},
+    )
+    param_delta_trainable_only: bool = field(
+        default=True,
+        metadata={"help": "Whether parameter delta logging should only track trainable parameters."},
+    )
+    param_delta_log_prefix: str = field(
+        default="param_delta",
+        metadata={"help": "Metric prefix for parameter delta logging."},
+    )
     chat_template: Optional[str] = field(default=None, metadata={"help": "The chat template to use."})
     hub_model_revision: Optional[str] = field(
         default="main", metadata={"help": "The Hub model branch to push the model to."}

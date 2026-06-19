@@ -71,6 +71,14 @@ class GRPOConfig(TrainingArguments):
             Number of optimization steps per generation. If `None`, it defaults to gradient_accumulation_steps.
         temperature (`float`, defaults to `1.0`):
             Temperature for sampling. The higher the temperature, the more random the completions.
+        eval_temperature: Optional[float] = field(
+            default=None,
+            metadata={"help": "Temperature for sampling during evaluation. If None, uses the training temperature."},
+        )
+        eval_top_p: Optional[float] = field(
+            default=None,
+            metadata={"help": "Top-p for sampling during evaluation. If None, uses the training top_p."},
+        )
         top_p (`float`, *optional*, defaults to `1.0`):
             Float that controls the cumulative probability of the top tokens to consider. Must be in (0, 1]. Set to
             `1.0` to consider all tokens.
@@ -163,6 +171,12 @@ class GRPOConfig(TrainingArguments):
             Target alpha value at the end of training when scheduling is enabled.
         reward_scale_alpha_schedule (`str`, *optional*, defaults to `"linear"`):
             Schedule type for alpha. Supported values: `"linear"`, `"cosine"`.
+        scale_advantage_by_group_mean_exp (`bool`, *optional*, defaults to `False`):
+            Whether to multiply computed advantages by `exp(-group_mean / exp_temperature)`.
+        softmax_normalisation (`bool`, *optional*, defaults to `False`):
+            Whether to normalize the exponential advantage weights by their mean over mixed prompt groups.
+        exp_temperature (`float`, *optional*, defaults to `1.0`):
+            Temperature used by `scale_advantage_by_group_mean_exp`.
         loss_type (`str`, *optional*, defaults to `"bnpo"`):
             Specifies the loss formulation to use. Supported values are:
 
@@ -296,6 +310,14 @@ class GRPOConfig(TrainingArguments):
     temperature: float = field(
         default=1.0,
         metadata={"help": "Temperature for sampling. The higher the temperature, the more random the completions."},
+    )
+    eval_temperature: Optional[float] = field(
+        default=None,
+        metadata={"help": "Temperature for sampling during evaluation. If None, uses the training temperature."},
+    )
+    eval_top_p: Optional[float] = field(
+        default=None,
+        metadata={"help": "Top-p for sampling during evaluation. If None, uses the training top_p."},
     )
     top_p: float = field(
         default=1.0,
@@ -476,6 +498,20 @@ class GRPOConfig(TrainingArguments):
             "help": "Schedule type for alpha. Supported values: `linear`, `cosine`."
         },
     )
+    scale_advantage_by_group_mean_exp: bool = field(
+        default=False,
+        metadata={"help": "Whether to multiply computed advantages by exp(-group_mean / exp_temperature)."},
+    )
+    softmax_normalisation: bool = field(
+        default=False,
+        metadata={
+            "help": "Whether to normalize exponential advantage weights by their mean over mixed prompt groups."
+        },
+    )
+    exp_temperature: float = field(
+        default=1.0,
+        metadata={"help": "Temperature used when scale_advantage_by_group_mean_exp is enabled."},
+    )
     loss_type: str = field(
         default="bnpo",
         metadata={
@@ -599,3 +635,5 @@ class GRPOConfig(TrainingArguments):
                 )
         if self.delta is not None and self.use_liger_loss:
             raise ValueError("Liger loss does not support two-sided GRPO loss yet.")
+        if self.scale_advantage_by_group_mean_exp and self.exp_temperature <= 0:
+            raise ValueError("exp_temperature must be greater than 0 when scale_advantage_by_group_mean_exp is enabled.")

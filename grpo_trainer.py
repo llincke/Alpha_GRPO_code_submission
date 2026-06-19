@@ -494,7 +494,9 @@ class GRPOTrainer(Trainer):
         self.num_generations = args.num_generations  # = G in the GRPO paper
         self.num_generations_eval = args.num_generations_eval or self.num_generations
         self.temperature = args.temperature
+        self.eval_temperature = args.eval_temperature if args.eval_temperature is not None else args.temperature
         self.top_p = args.top_p
+        self.eval_top_p = args.eval_top_p if args.eval_top_p is not None else args.top_p
         self.top_k = args.top_k
         self.min_p = args.min_p
         self.repetition_penalty = args.repetition_penalty
@@ -509,6 +511,9 @@ class GRPOTrainer(Trainer):
         self.reward_scale_alpha_start = args.reward_scale_alpha_start
         self.reward_scale_alpha_end = args.reward_scale_alpha_end
         self.reward_scale_alpha_schedule = args.reward_scale_alpha_schedule
+        self.scale_advantage_by_group_mean_exp = args.scale_advantage_by_group_mean_exp
+        self.softmax_normalisation = args.softmax_normalisation
+        self.exp_temperature = args.exp_temperature
         self.mask_truncated_completions = args.mask_truncated_completions
 
         # Datasets
@@ -681,6 +686,19 @@ class GRPOTrainer(Trainer):
                 eos_token_id=processing_class.eos_token_id,
                 temperature=self.temperature,
                 top_p=self.top_p,
+                top_k=self.top_k,
+                min_p=self.min_p,
+                repetition_penalty=self.repetition_penalty,
+                cache_implementation=args.cache_implementation,
+            )
+            self.generation_config_eval = GenerationConfig(
+                max_new_tokens=self.max_completion_length,
+                do_sample=True,
+                pad_token_id=processing_class.pad_token_id,
+                bos_token_id=processing_class.bos_token_id,
+                eos_token_id=processing_class.eos_token_id,
+                temperature=self.eval_temperature,
+                top_p=self.eval_top_p,
                 top_k=self.top_k,
                 min_p=self.min_p,
                 repetition_penalty=self.repetition_penalty,
@@ -1122,8 +1140,9 @@ class GRPOTrainer(Trainer):
                     if self.is_fsdp_enabled
                     else nullcontext()
                 ):
+                    generation_config = self.generation_config_eval if mode == "eval" else self.generation_config
                     prompt_completion_ids = unwrapped_model.generate(
-                        prompt_ids, attention_mask=prompt_mask, generation_config=self.generation_config
+                        prompt_ids, attention_mask=prompt_mask, generation_config=generation_config
                     )
 
             # Compute prompt length and extract completion ids
@@ -1234,6 +1253,13 @@ class GRPOTrainer(Trainer):
         is_std_zero = torch.isclose(std_grouped_rewards, torch.zeros_like(std_grouped_rewards))
 
         # Normalize the rewards to compute the advantages
+        if self.scale_advantage_by_group_mean_exp:
+            group_exp_weights = torch.exp(-mean_grouped_rewards / self.exp_temperature)
+            if self.softmax_normalisation:
+                mixed_group_exp_weights = group_exp_weights[~is_std_zero]
+                if mixed_group_exp_weights.numel() > 0:
+                    group_exp_weights = group_exp_weights / mixed_group_exp_weights.mean()
+            group_exp_weights = group_exp_weights.repeat_interleave(num_generations, dim=0)
         mean_grouped_rewards = mean_grouped_rewards.repeat_interleave(num_generations, dim=0)
         std_grouped_rewards = std_grouped_rewards.repeat_interleave(num_generations, dim=0)
         advantages = rewards - mean_grouped_rewards
@@ -1241,6 +1267,8 @@ class GRPOTrainer(Trainer):
             reward_scale_alpha = self._get_reward_scale_alpha(mode)
             scale_exponent = 2 - 2 * reward_scale_alpha
             advantages = advantages / ((std_grouped_rewards + 1e-4) ** scale_exponent)
+        if self.scale_advantage_by_group_mean_exp:
+            advantages = advantages * group_exp_weights
 
         # Slice to keep only the local part of the data
         process_slice = slice(
@@ -1396,6 +1424,7 @@ class GRPOTrainer(Trainer):
         coef_2 = torch.clamp(coef_1, 1 - self.epsilon_low, 1 + self.epsilon_high)
 
         # Two-sided clipping
+
         if self.args.delta is not None:
             coef_1 = torch.clamp(coef_1, max=self.args.delta)
 

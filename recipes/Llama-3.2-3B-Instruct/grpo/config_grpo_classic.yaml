@@ -1,5 +1,5 @@
 # Model arguments
-model_name_or_path: Qwen/Qwen2.5-1.5B-Instruct
+model_name_or_path: meta-llama/Llama-3.2-3B-Instruct
 model_revision: main
 torch_dtype: bfloat16
 attn_implementation: sdpa  # flash_attn deinstalliert
@@ -8,7 +8,7 @@ attn_implementation: sdpa  # flash_attn deinstalliert
 dataset_name: hiyouga/math12k #open-r1/DAPO-Math-17k-Processed #hiyouga/math12k #open-r1/OpenR1-Math-220k
 dataset_test_split: test
 dataset_prompt_column: problem
-system_prompt: "You are a helpful AI Assistant that provides well-reasoned and detailed responses.You are a helpful AI Assistant that provides well-reasoned and detailed responses. You first think about the reasoning process as an internal monologue and then provide the user with the answer."
+system_prompt: "You are a helpful AI Assistant that provides well-reasoned and detailed responses. You first think about the reasoning process as an internal monologue and then provide the user with the answer."
 
 # GRPO trainer config
 beta: 0.0
@@ -25,36 +25,42 @@ gradient_accumulation_steps: 4
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
-learning_rate: 1.0e-06
+learning_rate: 2.5e-07  
+max_grad_norm: 1.0
 lr_scheduler_type: constant #cosine
 log_completions: true
+temperature: 1.0
 log_level: info
 logging_first_step: true
 logging_steps: 25
 logging_strategy: steps
 loss_type: grpo
-#scale_rewards: true
-max_prompt_length: 512
-max_completion_length: 3072
-max_steps: 1300 #-1
-num_generations: 16
+scale_rewards: true
+#reward_scale_alpha: 0.5
+#reward_scale_alpha_start: None #set to None for constant alpha
+#reward_scale_alpha_end: None
+#reward_scale_alpha_schedule: linear
+max_prompt_length: 1024
+max_completion_length: 1024
+max_steps: 750 #-1
+num_generations: 8
 num_generations_eval: 4
 num_train_epochs: 1
-output_dir: /pfs/work9/workspace/scratch/ma_llincke-Results_Qwen2.5-1.5B-Instruct/Qwen2.5-1.5B-Instruct-GRPO-MATH12k-0401-constlr-s36
+output_dir: /gpfs/bwfor/work/ws/ma_llincke-Results_MATH_Llama3B/Llama3.2-3B-GRPO-G8-0611
 overwrite_output_dir: true
-per_device_train_batch_size: 4
-steps_per_generation: 16
+per_device_train_batch_size: 8
+steps_per_generation: 4
 push_to_hub: false
 report_to:
 - wandb
-wandb_project: open-r1-LLM_finetuning        # <-- Projektname in wandb
-run_name: Qwen2.5-1.5B-Instruct-GRPO-MATH12k-0401-constlr-s36 # <-- Name des Runs
+wandb_project: LLM-Finetuning_MATH_Llama3B       # <-- Projektname in wandb
+run_name: Llama3.2-3B-GRPO-G8-0611  # <-- Name des Runs
 reward_funcs:
 - accuracy
 reward_weights:
 - 1.0
 save_strategy: "steps"
 save_steps: 50  # Same as eval_steps to save at every evaluation
-save_total_limit: 5  # Keep more checkpoints for model selection
-seed: 36
-warmup_ratio: 0.1
+save_total_limit: 10  # Keep more checkpoints for model selection
+seed: 42
+warmup_ratio: 0.05
