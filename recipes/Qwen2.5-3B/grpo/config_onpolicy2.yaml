@@ -69,4 +69,4 @@ save_strategy: "steps"
 save_steps: 25  # Same as eval_steps to save at every evaluation
 save_total_limit: 10  # Keep more checkpoints for model selection
 seed: 42
-warmup_ratio: 0.1
+warmup_ratio: 0.03
