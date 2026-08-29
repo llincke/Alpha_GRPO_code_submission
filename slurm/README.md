@@ -1,30 +1,26 @@
-## Serving DeepSeek-R1 on 2x8 H100 SLURM nodes with SGLang 
+# Slurm launchers
 
-1. Set up the environment (adjust for your cuda version):
-```bash
-conda create -n sglang124 python=3.11
-conda activate sglang124
+The scripts in this directory are cluster-specific launch examples inherited from and adapted from Open-R1. They are optional: the canonical reproduction commands are the portable `accelerate launch` commands in the repository root README.
 
-pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cu124
+Slurm partitions, module names, GPU resource syntax, filesystem paths, and environment activation commands differ between clusters. Review and adapt every `#SBATCH` directive before submitting a job.
 
-pip install sgl-kernel --force-reinstall --no-deps
-pip install "sglang[all]>=0.4.2.post4" --find-links https://flashinfer.ai/whl/cu124/torch2.5/flashinfer/
+For a single-node job, the command executed by a Slurm script should be equivalent to:
+
+```shell
+ACCELERATE_LOG_LEVEL=info accelerate launch \
+  --config_file recipes/accelerate_configs/zero2.yaml \
+  src/open_r1/grpo.py \
+  --config recipes/Qwen2.5-3B/alpha_grpo/config_alpha0.25.yaml
 ```
 
-2. Run the server and wait for the model to load:
-```bash
-sbatch slurm/serve_r1.slurm -m "/fsx/deepseek-r1-checkpoint" -e "sglang124"
+After selecting the best checkpoint using the separate training-validation dataset, final evaluation can be launched with:
+
+```shell
+python scripts/eval/evaluate_checkpoints.py \
+  --checkpoint outputs/qwen2.5-3b/alpha-grpo-0.25/checkpoint-STEP \
+  --output-dir results/qwen2.5-3b/alpha-grpo-0.25
 ```
 
-3. Run the data generation script:
-```bash
-python scripts/generate_reasoning.py \
-    --dataset-name "AI-MO/NuminaMath-1.5" \
-    --output-file "numinamath_r1_generations.jsonl" \
-    --prompt-column "problem" \
-    --uuid-column "problem" \
-    --api-addr "<SGLANG_SERVER_ADDRESS>:39877" \
-    --num-generations 2 \
-    --max-tokens 16384 \
-    --max-concurrent 200
-```
+The equivalent Slurm launcher is `slurm/evaluate_checkpoint.slurm`.
+
+The Slurm files are not needed when running directly with Accelerate and may be omitted from the supplementary archive if they were not used to obtain reported results.

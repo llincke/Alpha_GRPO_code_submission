@@ -15,7 +15,6 @@
 
 import unittest
 
-from dotenv import load_dotenv
 from open_r1.configs import GRPOScriptArguments
 from open_r1.rewards import (
     accuracy_reward,
@@ -31,9 +30,6 @@ from open_r1.rewards import (
 )
 
 
-load_dotenv()
-
-
 class TestGetRewardFuncs(unittest.TestCase):
     def test_get_reward_funcs(self):
         """Test get_reward_funcs with various reward functions."""
@@ -45,10 +41,7 @@ class TestGetRewardFuncs(unittest.TestCase):
             "repetition_penalty",
             "length",
             "tag_count",
-            "code",
-            "ioi_code",
             "code_format",
-            "binary_code",
         ]
         reward_func_names = [
             "accuracy_reward",
@@ -58,10 +51,7 @@ class TestGetRewardFuncs(unittest.TestCase):
             "repetition_penalty_reward",
             "len_reward",
             "tag_count_reward",
-            "code_reward",
-            "ioi_code_reward",
             "code_format_reward",
-            "binary_code_reward",
         ]
 
         args = GRPOScriptArguments(
@@ -70,7 +60,7 @@ class TestGetRewardFuncs(unittest.TestCase):
         )
 
         reward_funcs = get_reward_funcs(args)
-        self.assertEqual(len(reward_funcs), 11)
+        self.assertEqual(len(reward_funcs), 8)
         for func_name, func in zip(reward_func_names, reward_funcs):
             self.assertEqual(func_name, func.__name__)
 

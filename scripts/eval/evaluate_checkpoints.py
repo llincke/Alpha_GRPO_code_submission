@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Evaluate math benchmarks, optionally selecting the best checkpoint first.
+"""Evaluate a validation-selected checkpoint on math benchmarks.
 
-This script is intentionally self-contained: it loads HF datasets, generates
-multiple samples with vLLM, scores them with ``open_r1.rewards.accuracy_reward``,
-computes requested mean@n objectives and optional pass@k, and optionally logs all
-metrics to W&B.
+Checkpoint selection is performed during training on the separate validation
+dataset configured by the recipe. This script evaluates that fixed checkpoint:
+it loads Hugging Face datasets, generates multiple samples with vLLM, scores
+them with open_r1.rewards.accuracy_reward, computes mean@n and pass@k, and
+optionally logs metrics to Weights & Biases.
 """
 
 import argparse
 import gc
 import json
 import math
-import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Optional
@@ -124,19 +124,6 @@ def load_benchmark_dataset(spec: DatasetSpec, limit: Optional[int] = None) -> tu
         "solution_column": solution_col,
     }
     return prompts, solutions, info
-
-
-def checkpoint_sort_key(path: Path) -> tuple[int, str]:
-    match = re.search(r"checkpoint-(\d+)", path.name)
-    return (int(match.group(1)) if match else math.inf, path.name)
-
-
-def discover_checkpoints(model_dir: Path) -> list[Path]:
-    checkpoints = sorted(
-        [path for path in model_dir.iterdir() if path.is_dir() and path.name.startswith("checkpoint-")],
-        key=checkpoint_sort_key,
-    )
-    return checkpoints or [model_dir]
 
 
 def apply_chat_template(
@@ -517,9 +504,7 @@ def log_wandb(prefix: str, result: EvalResult) -> None:
 def add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--batch-size", type=int, default=4)
-    parser.add_argument("--max-new-tokens", type=int, default=None, help="Legacy option: set both selection and final max tokens.")
-    parser.add_argument("--selection-max-new-tokens", type=int, default=2048)
-    parser.add_argument("--final-max-new-tokens", type=int, default=4096)
+    parser.add_argument("--max-new-tokens", type=int, default=4096)
     parser.add_argument("--temperature", type=float, default=0.6)
     parser.add_argument("--top-p", type=float, default=0.95)
     parser.add_argument("--top-k", type=int, default=-1)
@@ -560,25 +545,32 @@ def add_common_args(parser: argparse.ArgumentParser) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--model-dir", help="Directory containing checkpoint-* folders. The best checkpoint is selected on MATH500.")
-    source.add_argument("--checkpoint", help="Specific checkpoint/model path to evaluate directly, skipping checkpoint selection.")
+    parser.add_argument(
+        "--checkpoint",
+        required=True,
+        help="Checkpoint/model path selected using the separate training-validation dataset.",
+    )
     add_common_args(parser)
-    parser.add_argument("--selection-samples", type=int, default=2, choices=[1, 2])
-    parser.add_argument("--selection-limit", type=int, default=None, help="Optional cap for checkpoint selection debugging.")
-    parser.add_argument("--limit", type=int, default=None, help="Optional per-dataset cap for final/direct evaluation debugging.")
-    parser.add_argument("--eval-datasets", nargs="+", default=list(DEFAULT_DATASETS), help="Dataset keys to evaluate in the final/direct pass.")
-    parser.add_argument("--num-samples", type=int, default=None, help="Optional global override for final/direct generations.")
-    parser.add_argument("--dataset-samples", action="append", default=[], help="Override per-dataset final/direct samples, e.g. aime24=32")
+    parser.add_argument("--limit", type=int, default=None, help="Optional per-dataset cap for evaluation debugging.")
+    parser.add_argument("--eval-datasets", nargs="+", default=list(DEFAULT_DATASETS))
+    parser.add_argument("--num-samples", type=int, default=None, help="Optional global override for generations.")
+    parser.add_argument(
+        "--dataset-samples",
+        action="append",
+        default=[],
+        help="Override generations per dataset, e.g. aime24=32",
+    )
     args = parser.parse_args()
 
     if args.no_system_prompt:
         args.system_prompt = None
-    if args.max_new_tokens is not None:
-        args.selection_max_new_tokens = args.max_new_tokens
-        args.final_max_new_tokens = args.max_new_tokens
     if "softmin" in args.mean_metrics and args.softmin_beta <= 0.0:
         raise ValueError("--softmin-beta must be > 0 when using --mean-metrics softmin.")
+
+    checkpoint = Path(args.checkpoint)
+    if not checkpoint.exists():
+        raise FileNotFoundError(f"Checkpoint/model path does not exist: {checkpoint}")
+    print(f"Evaluating checkpoint: {checkpoint}")
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -586,20 +578,13 @@ def main() -> None:
     unknown_datasets = sorted(set(args.eval_datasets) - set(dataset_map))
     if unknown_datasets:
         raise ValueError(f"Unknown dataset key(s): {unknown_datasets}. Known keys: {sorted(dataset_map)}")
-    specs = {name: parse_dataset_spec(name, dataset_map[name]) for name in set(args.eval_datasets) | {"math500"}}
+    specs = {name: parse_dataset_spec(name, dataset_map[name]) for name in args.eval_datasets}
     sample_plan = {
         name: (args.num_samples if args.num_samples is not None else DEFAULT_FINAL_PLAN.get(name, (16, []))[0])
         for name in args.eval_datasets
     }
     sample_plan.update(parse_dataset_sample_overrides(args.dataset_samples))
     pass_plan = {name: DEFAULT_FINAL_PLAN.get(name, (sample_plan[name], []))[1] for name in args.eval_datasets}
-
-    direct_checkpoint = Path(args.checkpoint) if args.checkpoint else None
-    checkpoints = [direct_checkpoint] if direct_checkpoint else discover_checkpoints(Path(args.model_dir))
-    missing_paths = [path for path in checkpoints if path is not None and not path.exists()]
-    if missing_paths:
-        raise FileNotFoundError(f"Checkpoint/model path does not exist: {missing_paths[0]}")
-    print(f"Found {len(checkpoints)} checkpoint(s): {[path.name for path in checkpoints if path is not None]}")
 
     run = None
     if args.wandb_project:
@@ -610,7 +595,7 @@ def main() -> None:
             "config": {
                 **vars(args),
                 "datasets": {name: dataset_map[name] for name in args.eval_datasets},
-                "checkpoints": [str(path) for path in checkpoints if path is not None],
+                "checkpoint": str(checkpoint),
                 "sample_plan": sample_plan,
                 "pass_plan": pass_plan if args.pass_at_k else {},
             },
@@ -621,69 +606,30 @@ def main() -> None:
         run = wandb.init(**init_kwargs)
 
     all_results: list[EvalResult] = []
-    best: Optional[EvalResult] = None
-    best_checkpoint = direct_checkpoint
-    selection_metric = mean_metric_key("raw", args.selection_samples)
-    original_mean_metrics = list(args.mean_metrics)
     try:
-        if direct_checkpoint is None:
-            selection_results = []
-            args.mean_metrics = ["raw"]
-            for checkpoint in checkpoints:
-                result = evaluate_dataset(
-                    model_path=checkpoint,
-                    spec=specs["math500"],
-                    output_dir=output_dir / "selection",
-                    num_generations=args.selection_samples,
-                    pass_ks=[1, 2],
-                    args=args,
-                    max_new_tokens=args.selection_max_new_tokens,
-                    limit=args.selection_limit,
-                )
-                selection_results.append(result)
-                all_results.append(result)
-                if run:
-                    log_wandb("selection", result)
-                    wandb.log({"selection/checkpoint_mean_accuracy": result.metrics[selection_metric]})
-
-            best = max(selection_results, key=lambda result: result.metrics[selection_metric])
-            best_checkpoint = Path(best.model_path)
-            print(f"Selected {best_checkpoint} with MATH500 {selection_metric}={best.metrics[selection_metric]:.4f}")
-            if run:
-                wandb.summary["best_checkpoint"] = str(best_checkpoint)
-                wandb.summary[f"best_selection_{selection_metric}"] = best.metrics[selection_metric]
-            args.mean_metrics = original_mean_metrics
-
-        assert best_checkpoint is not None
-        final_output_dir = output_dir if direct_checkpoint else output_dir / "final"
         for dataset_name in args.eval_datasets:
             result = evaluate_dataset(
-                model_path=best_checkpoint,
+                model_path=checkpoint,
                 spec=specs[dataset_name],
-                output_dir=final_output_dir,
+                output_dir=output_dir,
                 num_generations=sample_plan[dataset_name],
                 pass_ks=pass_plan[dataset_name],
                 args=args,
-                max_new_tokens=args.final_max_new_tokens,
+                max_new_tokens=args.max_new_tokens,
                 limit=args.limit,
             )
             all_results.append(result)
             if run:
-                prefix = "eval" if direct_checkpoint else "final"
-                log_wandb(prefix, result)
+                log_wandb("eval", result)
                 for key, value in result.metrics.items():
-                    wandb.summary[f"{prefix}/{dataset_name}/{key}"] = value
+                    wandb.summary[f"eval/{dataset_name}/{key}"] = value
     finally:
-        args.mean_metrics = original_mean_metrics
         if run:
             wandb.finish()
 
     summary = {
-        "checkpoint": str(best_checkpoint),
-        "best_checkpoint": str(best_checkpoint),
-        "selection_metric": None if direct_checkpoint else selection_metric,
-        "selection_score": None if best is None else best.metrics[selection_metric],
-        "mean_metrics": original_mean_metrics,
+        "checkpoint": str(checkpoint),
+        "mean_metrics": args.mean_metrics,
         "softmin_beta": args.softmin_beta,
         "pass_at_k_enabled": args.pass_at_k,
         "sample_plan": sample_plan,

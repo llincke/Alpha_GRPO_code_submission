@@ -1,13 +1,16 @@
 #!/bin/bash
-#SBATCH --job-name=open_r1
-#SBATCH --ntasks-per-node=1
-#SBATCH --exclusive
-#SBATCH --gres=gpu:8
-#SBATCH --partition=hopper-prod  # Adjust this for your cluster
+#SBATCH --job-name=grpo
+#SBATCH --partition=gpu-single
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=8
+#SBATCH --gres=gpu:4,gpumem_per_gpu:80GB
+#SBATCH --mem=200gb
+#SBATCH --time=10:00:00
 #SBATCH --output=./logs/%x-%j.out
 #SBATCH --error=./logs/%x-%j.err
-#SBATCH --requeue
-#SBATCH --time=3-00:00:00
+#SBATCH --mail-type=BEGIN,END,FAIL
+#SBATCH --export=NONE
 
 
 if [[ "$*" == *"--help"* ]]; then
@@ -24,17 +27,13 @@ if [[ "$*" == *"--help"* ]]; then
 fi
 
 # Specific configuration optimized for the Hugging Face Compute Cluster
-module load cuda/12.4
+module load devel/cuda/12.8
 set -x -e
 
-source ~/.bashrc
+cd "${SLURM_SUBMIT_DIR:-.}"
 source openr1/bin/activate
 START_TIME=$(date +%s)
 echo "START TIME: $(date)"
-
-# Refresh Weka on h4 cache
-echo "Refreshing Weka filesystem..."
-find -L /fsx/h4/ -type f | xargs -d '\n' -r -n512 -P64 weka fs tier fetch
 
 # Default values
 MODEL=""
@@ -93,6 +92,11 @@ fi
 
 
 CONFIG_FILE=recipes/$MODEL/$TASK/config_$CONFIG_SUFFIX.yaml
+if [[ ! -f "$CONFIG_FILE" ]]; then
+  echo "Error: config file not found: $CONFIG_FILE"
+  exit 1
+fi
+
 GRAD_ACC_STEPS=$(grep 'gradient_accumulation_steps' $CONFIG_FILE | awk '{print $2}')
 
 # Split the string into individual arguments
@@ -113,26 +117,42 @@ REVISION=$(grep 'model_revision:' $CONFIG_FILE | head -n 1 | awk '{print $2}')
 
 # Distributed configuration
 NUM_NODES=$SLURM_NNODES
-GPUS_PER_NODE=8
-WORLD_SIZE=$(($NUM_NODES*$GPUS_PER_NODE))
+GPUS_PER_NODE=${SLURM_GPUS_ON_NODE:-4}
+WORLD_SIZE=$((NUM_NODES * GPUS_PER_NODE))
 NODELIST=($(scontrol show hostnames $SLURM_JOB_NODELIST))
 MASTER_ADDR=${NODELIST[0]}  # First node for main process
 MASTER_PORT=6000
 TRAIN_NODES=("${NODELIST[@]}")
 
 USE_VLLM="false"
-if [[ -f "$CONFIG_FILE" ]] && grep -qE '^\s*use_vllm:\s*true' "$CONFIG_FILE"; then
+VLLM_MODE=""
+if [[ -f "$CONFIG_FILE" ]]; then
+  if grep -qE '^\s*use_vllm:\s*true' "$CONFIG_FILE"; then
     USE_VLLM="true"
+  fi
+  # read vllm_mode from the config (if present)
+  VLLM_MODE=$(grep -E '^\s*vllm_mode:' "$CONFIG_FILE" | awk '{print $2}' || true)
 fi
 # if using vllm
+export CUDA_VISIBLE_DEVICES=0,1,2,3
 if [[ "$USE_VLLM" == "true" ]]; then
-     TRAIN_NODES=("${NODELIST[@]:0:$((NUM_NODES - 1))}")
-     VLLM_NODE=${NODELIST[-1]} # Last node
-     WORLD_SIZE=$((WORLD_SIZE - GPUS_PER_NODE))
-     NUM_NODES=$((NUM_NODES - 1))
-     srun --nodes=1 --ntasks=1 --nodelist=$VLLM_NODE trl vllm-serve --model $MODEL --revision $REVISION --tensor_parallel_size $TP --data_parallel_size $DP &
-
-     OPTIONAL_ARGS="$OPTIONAL_ARGS --vllm_server_host=$VLLM_NODE"
+  # Only start a separate vLLM server when vllm_mode==server and we have >1 node available.
+  if [[ "$VLLM_MODE" == "server" ]]; then
+    if [[ "$NUM_NODES" -lt 2 ]]; then
+      echo "Warning: vllm_mode=server requested but only $NUM_NODES node(s) allocated. Falling back to colocate mode."
+      VLLM_MODE="colocate"
+    else
+      TRAIN_NODES=("${NODELIST[@]:0:$((NUM_NODES - 1))}")
+      VLLM_NODE=${NODELIST[-1]} # Last node
+      WORLD_SIZE=$((WORLD_SIZE - GPUS_PER_NODE))
+      NUM_NODES=$((NUM_NODES - 1))
+      srun --nodes=1 --ntasks=1 --nodelist=$VLLM_NODE trl vllm-serve --model $MODEL --revision $REVISION --tensor_parallel_size $TP --data_parallel_size $DP &
+      OPTIONAL_ARGS="$OPTIONAL_ARGS --vllm_server_host=$VLLM_NODE"
+    fi
+  else
+    # colocate: do nothing special here; trainer will start colocated vLLM instances in-process
+    echo "vLLM configured in colocate mode; no external server will be started."
+  fi
 fi
 
 # force crashing on nccl issues like hanging broadcast

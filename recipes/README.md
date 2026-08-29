@@ -1,23 +1,38 @@
-# Post-training recipes
+# Experiment recipes
 
-## OpenR1 Distill 7B
+The YAML files in this directory contain the configurations used for the GRPO, Dr. GRPO, and Alpha-GRPO experiments. They share the schema of `Qwen2.5-3B/grpo/config_grpo.yaml`; only model-specific or algorithm-specific values differ.
 
-To train the OpenR1 Distill 7B model, run:
+## Configuration matrix
 
+| Variant | Qwen2.5-3B | Qwen2.5-Math-1.5B |
+| --- | --- | --- |
+| GRPO (`alpha = 0.5`) | `Qwen2.5-3B/grpo/config_grpo.yaml` | `Qwen2.5-Math-1.5B/grpo/config_grpo.yaml` |
+| Length-normalized GRPO | — | `Qwen2.5-Math-1.5B/grpo/config_grpo_length_normalized.yaml` |
+| Dr. GRPO | `Qwen2.5-3B/drgrpo/config_drgrpo.yaml` | `Qwen2.5-Math-1.5B/drgrpo/config_drgrpo.yaml` |
+| Alpha-GRPO (`alpha = 0.25`) | `Qwen2.5-3B/alpha_grpo/config_alpha0.25.yaml` | `Qwen2.5-Math-1.5B/alpha_grpo/config_alpha0.25.yaml` |
+| Alpha-GRPO (`alpha = 0`) | `Qwen2.5-3B/alpha_grpo/config_alpha0.yaml` | `Qwen2.5-Math-1.5B/alpha_grpo/config_alpha0.yaml` |
+| Linear schedule (`0` to `1`) | `Qwen2.5-3B/alpha_grpo/config_alpha01linear.yaml` | `Qwen2.5-Math-1.5B/alpha_grpo/config_alpha01linear.yaml` |
+| Cosine schedule (`0` to `1`) | `Qwen2.5-3B/alpha_grpo/config_alpha01cosine.yaml` | `Qwen2.5-Math-1.5B/alpha_grpo/config_alpha01cosine.yaml` |
+
+## Launching a recipe
+
+Pass the selected YAML file to the GRPO training entry point:
+
+```shell
+CONFIG=recipes/Qwen2.5-3B/alpha_grpo/config_alpha01linear.yaml
+
+ACCELERATE_LOG_LEVEL=info accelerate launch \
+  --config_file recipes/accelerate_configs/zero2.yaml \
+  src/open_r1/grpo.py \
+  --config "$CONFIG"
 ```
-sbatch --nodes=1 slurm/train.slurm --model OpenR1-Distill-7B --task sft --config distill --accelerator zero3
-```
 
-## OlympicCoder
+The default recipes use `hiyouga/math12k`, eight generations per prompt, colocated vLLM, and evaluation every 25 optimization steps. Output paths are relative to the repository and may be overridden with `--output_dir`.
 
-To train the OlympicCoder models, run:
+## Algorithm fields
 
-```
-# 7B
-sbatch --nodes=1 slurm/train.slurm --model OlympicCoder-7B --task sft --config v00.00 --accelerator zero3
-
-# 32B
-sbatch --nodes=16 slurm/train.slurm --model OlympicCoder-32B --task sft --config v00.00 --accelerator fsdp
-```
-
-Note that we found it necessary to switch to FSDP1 and paged AdamW 8-bit for the 32B model in order to fit the largest possible context size.
+- `loss_type: dr_grpo` removes response-length normalization from the policy loss.
+- `scale_rewards: false` selects the Dr. GRPO reward treatment.
+- `reward_scale_alpha` specifies a constant Alpha-GRPO exponent.
+- `reward_scale_alpha_start`, `reward_scale_alpha_end`, and `reward_scale_alpha_schedule` define a scheduled exponent.
+- `num_generations_eval` allows evaluation to use a different group size from training.

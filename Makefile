@@ -25,10 +25,7 @@ quality:
 	flake8 --max-line-length 119 $(check_dirs) setup.py
 
 test:
-	pytest -sv --ignore=tests/slow/ tests/
-
-slow_test:
-	pytest -sv -vv tests/slow/
+	pytest -sv tests/
 
 # Evaluation
 

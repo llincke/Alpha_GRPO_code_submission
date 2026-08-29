@@ -46,7 +46,6 @@ _deps = [
     "datasets>=3.2.0",
     "deepspeed==0.16.8",
     "distilabel[vllm,ray,openai]>=1.5.2",
-    "e2b-code-interpreter>=1.0.5",
     "einops>=0.8.0",
     "flake8>=6.0.0",
     "hf_transfer>=0.1.4",
@@ -58,12 +57,10 @@ _deps = [
     "liger-kernel>=0.5.10",
     "lighteval @ git+https://github.com/huggingface/lighteval.git@d3da6b9bbf38104c8b5e1acc86f83541f9a502d1",  # Critical bug fix for tokenizer revisions: https://github.com/huggingface/lighteval/pull/721
     "math-verify==0.5.2",  # Used for math verification in grpo
-    "morphcloud==0.1.67",
     "packaging>=23.0",
     "parameterized>=0.9.0",
     "peft>=0.14.0",
     "pytest",
-    "python-dotenv",
     "ruff>=0.9.0",
     "safetensors>=0.3.3",
     "sentencepiece>=0.1.99",
@@ -71,9 +68,8 @@ _deps = [
     "transformers==4.52.3",
     "trl[vllm]==0.18.0",
     "wandb>=0.19.1",
-    "async-lru>=2.0.5",
-    "aiofiles>=24.1.0",
     "pandas>=2.2.3",
+    "scipy>=1.10.0",
 ]
 
 # this is a lookup table with items like:
@@ -93,9 +89,8 @@ extras = {}
 extras["tests"] = deps_list("pytest", "parameterized", "math-verify", "jieba")
 extras["torch"] = deps_list("torch")
 extras["quality"] = deps_list("ruff", "isort", "flake8")
-extras["code"] = deps_list("e2b-code-interpreter", "python-dotenv", "morphcloud", "jieba", "pandas", "aiofiles")
-extras["eval"] = deps_list("lighteval", "math-verify")
-extras["dev"] = extras["quality"] + extras["tests"] + extras["eval"] + extras["code"]
+extras["eval"] = deps_list("lighteval", "math-verify", "scipy")
+extras["dev"] = extras["quality"] + extras["tests"] + extras["eval"]
 
 # core dependencies shared across the whole project - keep this to a bare minimum :)
 install_requires = [
@@ -109,6 +104,7 @@ install_requires = [
     deps["langdetect"],
     deps["latex2sympy2_extended"],
     deps["math-verify"],
+    deps["pandas"],
     deps["liger-kernel"],
     deps["packaging"],  # utilities from PyPA to e.g., compare versions
     deps["safetensors"],
@@ -116,20 +112,17 @@ install_requires = [
     deps["transformers"],
     deps["trl"],
     deps["wandb"],
-    deps["async-lru"],
 ]
 
 setup(
-    name="open-r1",
+    name="alpha-grpo",
     version="0.1.0.dev0",  # expected format is one of x.y.z.dev0, or x.y.z.rc1 or x.y.z (no to dashes, yes to dots)
-    author="The Hugging Face team (past and future)",
-    author_email="lewis@huggingface.co",
-    description="Open R1",
+    author="Anonymous Authors",
+    description="Alpha-GRPO research implementation",
     long_description=open("README.md", "r", encoding="utf-8").read(),
     long_description_content_type="text/markdown",
-    keywords="llm inference-time compute reasoning",
+    keywords="reinforcement learning language models grpo",
     license="Apache",
-    url="https://github.com/huggingface/open-r1",
     package_dir={"": "src"},
     packages=find_packages("src"),
     zip_safe=False,

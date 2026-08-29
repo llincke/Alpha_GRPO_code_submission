@@ -176,6 +176,8 @@ wandb/
 logs/
 eval_results/
 results/
+outputs/
 
 .vscode/
 .python-version
+*.orig
