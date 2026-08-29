@@ -167,6 +167,15 @@ class GRPOConfig(trl.GRPOConfig):
         default="param_delta",
         metadata={"help": "Metric prefix for parameter delta logging."},
     )
+    param_delta_blocks: dict[str, list[str]] = field(
+        default_factory=lambda: {},
+        metadata={
+            "help": (
+                "Named parameter blocks to log separately for parameter delta logging. "
+                "Keys are appended under param_delta_log_prefix and values are include patterns."
+            )
+        },
+    )
     chat_template: Optional[str] = field(default=None, metadata={"help": "The chat template to use."})
     hub_model_revision: Optional[str] = field(
         default="main", metadata={"help": "The Hub model branch to push the model to."}

@@ -35,6 +35,12 @@ logging_first_step: true
 logging_steps: 25
 logging_strategy: steps
 loss_type: dr_grpo
+callbacks:
+- parameter_delta
+param_delta_include_patterns:
+- layers.35.
+param_delta_trainable_only: true
+param_delta_log_prefix: param_delta
 scale_rewards: true
 reward_scale_alpha: 0
 reward_scale_alpha_start: 0
@@ -46,7 +52,7 @@ max_steps: 500 #1250 #-1
 num_generations: 8
 num_generations_eval: 4
 num_train_epochs: 1
-output_dir: /gpfs/bwfor/work/ws/ma_llincke-Results_MATH_Qwen3B/Qwen2.5-3B-GRPO-alpha01linear-G8-0612
+output_dir: /gpfs/bwfor/work/ws/ma_llincke-Results_MATH_Qwen3B/Qwen2.5-3B-GRPO-alpha01linear-G8-0621
 overwrite_output_dir: true
 per_device_train_batch_size: 16
 steps_per_generation: 4
@@ -54,7 +60,7 @@ push_to_hub: false
 report_to:
 - wandb
 wandb_project: LLM-Finetuning_MATH_Qwen3B  # <-- Projektname in wandb
-run_name: GRPO-alpha01linear-G8-0612  # <-- Name des Runs
+run_name: GRPO-alpha01linear-G8-0621  # <-- Name des Runs
 reward_funcs:
 - accuracy
 reward_weights:

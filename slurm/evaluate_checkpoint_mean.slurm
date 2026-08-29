@@ -24,7 +24,7 @@ echo "START TIME: $(date)"
 CHECKPOINT="${1:?Usage: sbatch slurm/evaluate_checkpoint_mean.slurm CHECKPOINT [WANDB_RUN] [WANDB_PROJECT] [OUTPUT_DIR] [MEAN_METRICS] [WANDB_ID] [WANDB_RESUME]}"
 WANDB_RUN="${2:-$(basename "$CHECKPOINT")-mean-eval}"
 WANDB_PROJECT="${3:-LLM-Finetuning_MATH_Qwen3B}"
-OUTPUT_DIR="${4:-$CHECKPOINT/evaluation_mean_results}"
+OUTPUT_DIR="${4:-$CHECKPOINT/evaluation_results_2}"
 MEAN_METRICS="${5:-raw}"
 WANDB_ID="${6:-}"
 WANDB_RESUME="${7:-allow}"
@@ -53,6 +53,8 @@ openr1/bin/python scripts/eval/evaluate_checkpoints.py \
     --top-p 0.95 \
     --max-new-tokens 4096 \
     --batch-size 16
+
+#    --no-pass-at-k \
 
 # Examples:
 #   sbatch slurm/evaluate_checkpoint_mean.slurm /path/to/checkpoint-1000

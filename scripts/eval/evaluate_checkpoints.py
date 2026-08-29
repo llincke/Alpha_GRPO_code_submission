@@ -49,9 +49,9 @@ DEFAULT_DATASETS = {
 }
 
 DEFAULT_FINAL_PLAN = {
-    "aime24": (32, [1, 2, 4, 8, 16]),
-    "aime25": (32, [1, 2, 4, 8, 16]),
-    "amc23": (32, [1, 2, 4, 8, 16]),
+    "aime24": (64, [1, 2, 4, 8, 16]),
+    "aime25": (64, [1, 2, 4, 8, 16]),
+    "amc23": (64, [1, 2, 4, 8, 16]),
     "math500": (16, [1, 2, 4, 8]),
     "minerva": (16, [1, 2, 4, 8]),
     "olympiad": (16, [1, 2, 4, 8]),
@@ -59,7 +59,7 @@ DEFAULT_FINAL_PLAN = {
 
 PROMPT_COLUMNS = ("prompt", "question", "problem", "input", "text")
 SOLUTION_COLUMNS = ("solution", "answer", "final_answer", "target", "label", "output")
-MEAN_METRICS = ("raw", "grpo", "grpo_G", "alpha0", "alpha0_G")
+MEAN_METRICS = ("raw", "grpo", "grpo_G", "alpha0.25", "alpha0.25_G", "alpha0", "alpha0_G", "softmin")
 
 
 @dataclass
@@ -260,6 +260,8 @@ def bernstein_smoothed_surrogate(values: np.ndarray, group_size: int, metric: st
         grid_rho = a / group_size
         if metric == "grpo_G":
             weight = 1.0 / np.sqrt(grid_rho * (1.0 - grid_rho))
+        elif metric == "alpha0.25_G":
+            weight = 1.0 / ((grid_rho * (1.0 - grid_rho)) ** 0.75)
         elif metric == "alpha0_G":
             weight = 1.0 / (grid_rho * (1.0 - grid_rho))
         else:
@@ -278,11 +280,26 @@ def transform_mean_objective(values: np.ndarray, metric: str, group_size: int) -
         return (2.0 / math.pi) * np.arcsin(np.sqrt(clipped))
     if metric == "grpo_G":
         return bernstein_smoothed_surrogate(clipped, group_size=group_size, metric=metric)
+    if metric == "alpha0.25":
+        from scipy.special import betainc
+
+        return betainc(0.25, 0.25, clipped)
+    if metric == "alpha0.25_G":
+        return bernstein_smoothed_surrogate(clipped, group_size=group_size, metric=metric)
     if metric == "alpha0":
         return np.log(finite_clipped / (1.0 - finite_clipped))
     if metric == "alpha0_G":
         return bernstein_smoothed_surrogate(clipped, group_size=group_size, metric=metric)
     raise ValueError(f"Unknown mean metric: {metric}")
+
+
+def softmin_mean_objective(values: np.ndarray, beta: float) -> float:
+    if beta <= 0.0:
+        raise ValueError("softmin beta must be > 0")
+    scaled = -np.asarray(values, dtype=float) / beta
+    max_scaled = np.max(scaled)
+    log_mean_exp = max_scaled + np.log(np.mean(np.exp(scaled - max_scaled)))
+    return float(-beta * log_mean_exp)
 
 
 def mean_metric_key(metric: str, num_generations: int) -> str:
@@ -295,6 +312,7 @@ def compute_mean_metrics(
     rewards: list[list[Optional[float]]],
     mean_metrics: list[str],
     missing_reward: float,
+    softmin_beta: float,
 ) -> tuple[dict[str, float], list[float], dict[str, list[float]]]:
     reward_matrix = rewards_to_matrix(rewards, missing_reward=missing_reward)
     _, num_generations = reward_matrix.shape
@@ -303,6 +321,11 @@ def compute_mean_metrics(
     metrics = {}
     objective_values_by_metric = {}
     for metric in mean_metrics:
+        if metric == "softmin":
+            metrics[mean_metric_key(metric, num_generations)] = softmin_mean_objective(
+                sample_means, beta=softmin_beta
+            )
+            continue
         objective_values = transform_mean_objective(sample_means, metric, group_size=num_generations)
         objective_values_by_metric[metric] = objective_values.tolist()
         metrics[mean_metric_key(metric, num_generations)] = float(np.mean(objective_values))
@@ -313,6 +336,7 @@ def compute_metrics(
     rewards: list[list[Optional[float]]],
     mean_metrics: list[str],
     missing_reward: float,
+    softmin_beta: float,
     bool_matrix: np.ndarray,
     ks: list[int],
     token_lengths: Optional[list[list[int]]] = None,
@@ -323,6 +347,7 @@ def compute_metrics(
         rewards=rewards,
         mean_metrics=mean_metrics,
         missing_reward=missing_reward,
+        softmin_beta=softmin_beta,
     )
     if token_lengths is not None:
         metrics["mean_completion_tokens"] = float(np.mean(token_lengths))
@@ -417,6 +442,7 @@ def evaluate_dataset(
         rewards=rewards,
         mean_metrics=args.mean_metrics,
         missing_reward=args.missing_reward,
+        softmin_beta=args.softmin_beta,
         bool_matrix=bool_matrix,
         ks=pass_ks if args.pass_at_k else [],
         token_lengths=token_lengths,
@@ -433,6 +459,7 @@ def evaluate_dataset(
         "reward_threshold": args.reward_threshold,
         "missing_reward": args.missing_reward,
         "mean_metrics": args.mean_metrics,
+        "softmin_beta": args.softmin_beta,
         "pass_at_k_enabled": args.pass_at_k,
         "pass_ks": pass_ks if args.pass_at_k else [],
         "length_metrics": ["mean_completion_tokens", "mean_completion_chars"],
@@ -502,11 +529,17 @@ def add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--reward-threshold", type=float, default=1.0)
     parser.add_argument("--missing-reward", type=float, default=0.0, help="Value used when scoring a generation fails.")
     parser.add_argument(
+        "--softmin-beta",
+        type=float,
+        default=2,
+        help="Temperature beta for the softmin mean metric. Must be > 0 when softmin is requested.",
+    )
+    parser.add_argument(
         "--mean-metrics",
         nargs="+",
         default=["raw"],
         choices=MEAN_METRICS,
-        help="Mean metrics to log. grpo/grpo_G are normalized arcsin surrogates; alpha0/alpha0_G are logit surrogates.",
+        help="Mean metrics to log. grpo/grpo_G are normalized arcsin surrogates; alpha0.25/alpha0.25_G are regularized-beta surrogates; alpha0/alpha0_G are logit surrogates; softmin is a beta-temperature soft minimum over per-prompt mean rewards.",
     )
     parser.add_argument(
         "--pass-at-k",
@@ -544,6 +577,8 @@ def main() -> None:
     if args.max_new_tokens is not None:
         args.selection_max_new_tokens = args.max_new_tokens
         args.final_max_new_tokens = args.max_new_tokens
+    if "softmin" in args.mean_metrics and args.softmin_beta <= 0.0:
+        raise ValueError("--softmin-beta must be > 0 when using --mean-metrics softmin.")
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -649,6 +684,7 @@ def main() -> None:
         "selection_metric": None if direct_checkpoint else selection_metric,
         "selection_score": None if best is None else best.metrics[selection_metric],
         "mean_metrics": original_mean_metrics,
+        "softmin_beta": args.softmin_beta,
         "pass_at_k_enabled": args.pass_at_k,
         "sample_plan": sample_plan,
         "results": [asdict(result) for result in all_results],

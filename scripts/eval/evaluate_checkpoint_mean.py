@@ -21,6 +21,10 @@ if __name__ == "__main__":
         "arcsin-normalized": "grpo",
         "bernstein": "grpo_G",
         "bernstein-normalized": "grpo_G",
+        "alpha025": "alpha0.25",
+        "alpha025_G": "alpha0.25_G",
+        "alpha0_25": "alpha0.25",
+        "alpha0_25_G": "alpha0.25_G",
         "logit": "alpha0",
         "logit_G": "alpha0_G",
     }

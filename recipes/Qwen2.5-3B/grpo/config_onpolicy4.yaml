@@ -35,6 +35,12 @@ logging_first_step: true
 logging_steps: 25
 logging_strategy: steps
 loss_type: dr_grpo
+callbacks:
+- parameter_delta
+param_delta_include_patterns:
+- layers.35.
+param_delta_trainable_only: true
+param_delta_log_prefix: param_delta
 scale_rewards: true
 reward_scale_alpha: 0.25
 reward_scale_alpha_start: 0.25
