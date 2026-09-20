@@ -25,6 +25,7 @@ The supplied configurations include:
 src/open_r1/                 Training entry points and Open-R1 utilities
 src/open_r1/trl/             Project-local modified GRPO trainer and config
 recipes/Qwen2.5-3B/          Qwen2.5-3B paper configurations
+recipes/Qwen2.5-1.5B/        Qwen2.5-1.5B paper configurations
 recipes/Qwen2.5-Math-1.5B/   Qwen2.5-Math-1.5B paper configurations
 recipes/accelerate_configs/  Accelerate and DeepSpeed launch configurations
 scripts/eval/                Selected-checkpoint benchmark evaluation
@@ -104,7 +105,7 @@ ACCELERATE_LOG_LEVEL=info accelerate launch \
   --config recipes/Qwen2.5-3B/grpo/config_grpo.yaml
 ```
 
-The Qwen2.5-Math-1.5B recipes use the same command structure:
+The Qwen2.5-1.5B and Qwen2.5-Math-1.5B recipes use the same command structure:
 
 ```shell
 ACCELERATE_LOG_LEVEL=info accelerate launch \

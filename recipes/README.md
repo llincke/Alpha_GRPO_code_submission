@@ -4,15 +4,14 @@ The YAML files in this directory contain the configurations used for the GRPO, D
 
 ## Configuration matrix
 
-| Variant | Qwen2.5-3B | Qwen2.5-Math-1.5B |
-| --- | --- | --- |
-| GRPO (`alpha = 0.5`) | `Qwen2.5-3B/grpo/config_grpo.yaml` | `Qwen2.5-Math-1.5B/grpo/config_grpo.yaml` |
-| Length-normalized GRPO | — | `Qwen2.5-Math-1.5B/grpo/config_grpo_length_normalized.yaml` |
-| Dr. GRPO | `Qwen2.5-3B/drgrpo/config_drgrpo.yaml` | `Qwen2.5-Math-1.5B/drgrpo/config_drgrpo.yaml` |
-| Alpha-GRPO (`alpha = 0.25`) | `Qwen2.5-3B/alpha_grpo/config_alpha0.25.yaml` | `Qwen2.5-Math-1.5B/alpha_grpo/config_alpha0.25.yaml` |
-| Alpha-GRPO (`alpha = 0`) | `Qwen2.5-3B/alpha_grpo/config_alpha0.yaml` | `Qwen2.5-Math-1.5B/alpha_grpo/config_alpha0.yaml` |
-| Linear schedule (`0` to `1`) | `Qwen2.5-3B/alpha_grpo/config_alpha01linear.yaml` | `Qwen2.5-Math-1.5B/alpha_grpo/config_alpha01linear.yaml` |
-| Cosine schedule (`0` to `1`) | `Qwen2.5-3B/alpha_grpo/config_alpha01cosine.yaml` | `Qwen2.5-Math-1.5B/alpha_grpo/config_alpha01cosine.yaml` |
+| Variant | Qwen2.5-3B | Qwen2.5-1.5B | Qwen2.5-Math-1.5B |
+| --- | --- | --- | --- |
+| GRPO (`alpha = 0.5`) | `Qwen2.5-3B/grpo/config_grpo.yaml` | `Qwen2.5-1.5B/grpo/config_grpo.yaml` | `Qwen2.5-Math-1.5B/grpo/config_grpo.yaml` |
+| Dr. GRPO | `Qwen2.5-3B/drgrpo/config_drgrpo.yaml` | `Qwen2.5-1.5B/drgrpo/config_drgrpo.yaml` | `Qwen2.5-Math-1.5B/drgrpo/config_drgrpo.yaml` |
+| Alpha-GRPO (`alpha = 0.25`) | `Qwen2.5-3B/alpha_grpo/config_alpha0.25.yaml` | `Qwen2.5-1.5B/alpha_grpo/config_alpha0.25.yaml` | `Qwen2.5-Math-1.5B/alpha_grpo/config_alpha0.25.yaml` |
+| Alpha-GRPO (`alpha = 0`) | `Qwen2.5-3B/alpha_grpo/config_alpha0.yaml` | `Qwen2.5-1.5B/alpha_grpo/config_alpha0.yaml` | `Qwen2.5-Math-1.5B/alpha_grpo/config_alpha0.yaml` |
+| Linear schedule (`0` to `1`) | `Qwen2.5-3B/alpha_grpo/config_alpha01linear.yaml` | `Qwen2.5-1.5B/alpha_grpo/config_alpha01linear.yaml` | `Qwen2.5-Math-1.5B/alpha_grpo/config_alpha01linear.yaml` |
+| Cosine schedule (`0` to `1`) | `Qwen2.5-3B/alpha_grpo/config_alpha01cosine.yaml` | `Qwen2.5-1.5B/alpha_grpo/config_alpha01cosine.yaml` | `Qwen2.5-Math-1.5B/alpha_grpo/config_alpha01cosine.yaml` |
 
 ## Launching a recipe
 
